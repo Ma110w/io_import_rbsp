@@ -2,7 +2,7 @@ schema_version = "1.0.0"
 
 id = "io_import_rbsp"
 name = "io_import_rbsp"
-version = "1.4.0"
+version = "1.3.0"
 blender_version_min = "4.5.0"
 
 type = "add-on"
@@ -15,10 +15,7 @@ website = "https://github.com/snake-biscuits/io_import_rbsp"
 license = ["SPDX:GPL-3.0"]
 copyright = ["2021 Jared Ketterer"]
 
-wheels = [
-    "./wheels/ass-0.1.0-py3-none-any.whl",
-    "./wheels/breki-0.1.0-py3-none-any.whl",
-    "./wheels/bsp_tool-0.6.0-py3-none-any.whl"]
+wheels = ["./wheels/bsp_tool-0.6.0-py3-none-any.whl"]
 
 [permissions]
 files = "Import .bsp files"

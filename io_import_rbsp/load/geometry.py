@@ -4,7 +4,7 @@ import bpy
 from bpy.types import Collection
 # TODO: see if numpy can speed things up a little
 
-from .materials import placeholder
+from .materials import NodeMaker
 from .entities import name_of
 
 
@@ -22,7 +22,9 @@ def get_lightmap_uv(vertices, index):
     return (u, 1 - v)
 
 
-def all_models(bsp, geometry_collection: Collection):
+def all_models(bsp, bsp_collection: Collection):
+    geometry_collection = bpy.data.collections.new("geometry")
+    bsp_collection.children.link(geometry_collection)
     for i, model in enumerate(bsp.MODELS):
         model = bsp.model(i)
         vertex_materials = [
@@ -38,6 +40,7 @@ def all_models(bsp, geometry_collection: Collection):
         indices = list(itertools.chain([
             (i + 2, i + 1, i + 0)
             for i in range(0, len(vertices), 3)]))
+        # TODO: map index ranges for each material
 
         model_name = name_of(model.entity)
         if model_name is None:
@@ -79,8 +82,7 @@ def all_models(bsp, geometry_collection: Collection):
 
         material_indices = dict()
         for material in {sub_mesh.material for sub_mesh in model.meshes}:
-            blender_material = placeholder(material.name)
-            blender_material["shader_type"] = "wld"
+            blender_material = NodeMaker.material_from_name(material.name)
             mesh.materials.append(blender_material)
             material_indices[material.name] = len(mesh.materials) - 1
 
@@ -99,7 +101,6 @@ def all_models(bsp, geometry_collection: Collection):
         #     ...)
 
         # TODO: separate skybox from worldspawn
-        # TODO: separate atmospheric effects from worldspawn
 
         mesh.update()
 

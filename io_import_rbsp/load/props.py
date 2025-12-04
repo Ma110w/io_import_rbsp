@@ -1,17 +1,10 @@
-import itertools
 import os
 
+import addon_utils
 import bpy
 import mathutils
 
-from bpy.types import Collection, Mesh
-
-from ass.scene.valve import Mdl
-
-from .geometry import get_base_uv
-from .materials import placeholder, search
-# TODO: _fix material node assembler
-# -- for now, props will just use placeholders
+from bpy.types import Collection
 
 
 # TODO: break down model paths as collections
@@ -19,100 +12,72 @@ from .materials import placeholder, search
 # auto-hide large collections (> 1000 props)
 
 
-def as_empties(bsp, prop_collection: Collection):
+def as_empties(bsp, bsp_collection: Collection):
     """Requires all models to be extracted beforehand"""
+    prop_collection = bpy.data.collections.new("static props")
+    bsp_collection.children.link(prop_collection)
     for prop in bsp.GAME_LUMP.sprp.props:
-        prop_object = bpy.data.objects.new(
-            bsp.GAME_LUMP.sprp.model_names[prop.model_name], None)
+        prop_object = bpy.data.objects.new(bsp.GAME_LUMP.sprp.model_names[prop.model_name], None)
+        # TODO: link mesh data by model_name
         prop_object.empty_display_type = "SPHERE"
         prop_object.empty_display_size = 64
-        prop_object.location = tuple(prop.origin)
-        prop_object.rotation_euler = mathutils.Euler(
-            (prop.angles[2], prop.angles[0], 90 + prop.angles[1]))
+        prop_object.location = [*prop.origin]
+        prop_object.rotation_euler = mathutils.Euler((prop.angles[2], prop.angles[0], 90 + prop.angles[1]))
         prop_collection.objects.link(prop_object)
 
 
-def static_props(bsp, prop_collection: Collection):
-    vpk_folder = bpy.context.scene.rbsp_prefs.vpk_folder
-    if not os.path.isdir(vpk_folder):
+def all_models(bsp, bsp_collection: Collection):
+    # NOTE: runs post entities, so we should mutate the existing empties (if loaded...)
+    raise NotImplementedError()
+    static_props(bsp, bsp_collection)  # <- creates prop collection
+    # TODO: non-static prop entities:
+    # -- prop_control_panel
+    # -- prop_dynamic
+    # -- prop_physics
+    # -- prop_exfil_panel
+    # -- prop_refuel_pump
+    # -- prop_bigbrother_panel
+    # ENTITIES_script "classname" .match("prop_\w+")
+    # ENTITIES_script only?
+
+    # try:
+    #     bpy.ops.source_io.mdl(filepath=model_dir, files=[{"name": "error.mdl"}])
+    # except Exception as exc:
+    #     print("Source IO not installed!", exc)
+    # else:
+    #     for mdl_name in bsp.GAME_LUMP.sprp.mdl_names:
+    #         bpy.ops.source_io.mdl(filepath=model_dir, files=[{"name": mdl_name}])
+    # now find it..., each model creates a collection...
+    # this is gonna be real memory intensive...
+    # TODO: instance each prop at listed location & rotation etc. (preserve object data)
+
+
+def static_props(bsp, bsp_collection: Collection):
+    # check we have SourceIO installed for loading .mdl
+    dependencies = {"SourceIO": "https://github.com/REDxEYE/SourceIO/releases"}
+    addons = [m.__name__ for m in addon_utils.modules()]
+    for addon, url in dependencies.items():
+        assert addon in addons, f"Install {addon} from {url}"
+
+    # load models [WIP]
+    models_folder = bpy.context.scene.rbsp_prefs.models_folder
+    if not os.path.isdir(models_folder):
         return
-    meshes = [
-        load_model(model_path(vpk_folder, model_name))
-        for model_name in bsp.GAME_LUMP.sprp.model_names]
+    for model_name in bsp.GAME_LUMP.model_names:
+        # NOTE: SourceIO makes collections for each model (use instanced collections?)
+        # NOTE: does SourceIO force an import scale?
+        # Collection: body; model(s): body_dmx/{prop_name}_LOD0.dmx (may not match!)
+        # but if we delete the bodygroup collections we can always match it's contents
+        # TODO: relocate mdl collection
+        bpy.ops.source_io.mdl(
+            filepath=models_folder,
+            files=[{"name": model_name}])
+        ...
 
-    for prop in bsp.GAME_LUMP.sprp.props:
-        mesh = meshes[prop.model_name]
-        path = bsp.GAME_LUMP.sprp.model_names[prop.model_name]
-        name = os.path.basename(path).lower()
-        prop_object = bpy.data.objects.new(name, mesh)
-        if mesh is None:
-            prop_object.empty_display_type = "SPHERE"
-            prop_object.empty_display_size = 64
-        prop_object.location = tuple(prop.origin)
-        prop_object.rotation_euler = mathutils.Euler(*prop.angles)
-        prop_collection.objects.link(prop_object)
-
-
-def model_path(vpk_folder: str, asset_path: str) -> str:
-    filepath = os.path.join(vpk_folder, asset_path)
-    if os.path.exists(filepath):
-        return filepath  # case-senstive match
-    else:  # try for case-insensitive match
-        return search(vpk_folder, asset_path)
-
-
-def load_model(filepath: str) -> Mesh:
-    if filepath is None:
-        return  # search() FileNotFound
-    mdl = Mdl.from_file(filepath)
-    mdl.parse()
-    base_name = os.path.splitext(mdl.filename)[0]
-    model_name = f"{base_name}.lod0"
-    model = mdl.models[model_name]
-    # ass.Model -> Blender Mesh
-    vertex_materials = [
-        (vertex, mesh.material)
-        for mesh in model.meshes
-        for polygon in mesh.polygons
-        for vertex in polygon.vertices]
-    if len(vertex_materials) != 0:
-        vertices, materials = zip(*vertex_materials)
-    else:  # model w/ no geo
-        vertices, materials = list(), list()
-    assert len(vertices) % 3 == 0, "not a triangle soup"
-    indices = list(itertools.chain([
-        (i + 2, i + 1, i + 0)
-        for i in range(0, len(vertices), 3)]))
-
-    mesh = bpy.data.meshes.new(model_name)
-    mesh.from_pydata(
-        [vertex.position for vertex in vertices],
-        list(),  # auto-generate edges
-        indices,
-        shade_flat=False)
-
-    # NOTE: uv0 only, no vertex colour
-    base_uv = mesh.uv_layers.new(name="base")
-    base_uv.data.foreach_set(
-        "uv",
-        list(itertools.chain(*[
-            get_base_uv(vertices, index)
-            for tri in indices
-            for index in tri])))
-
-    material_indices = dict()
-    for material in {sub_mesh.material for sub_mesh in model.meshes}:
-        blender_material = placeholder(material.name)
-        blender_material["shader_type"] = "fix"
-        mesh.materials.append(blender_material)
-        material_indices[material.name] = len(mesh.materials) - 1
-
-    # assign materials
-    mesh.polygons.foreach_set(
-        "material_index", [
-            material_indices[materials[tri[0]].name]
-            for tri in indices])
-
-    mesh.update()
-    mesh["asset_path"] = mdl.name
-    return mesh
+    # place models [WIP]
+    for prop in bsp.GAME_LUMP.props:
+        # TODO:
+        # -- select model
+        # -- instance w/ position, rotation & scale
+        # -- diffuse colour custom attribute?
+        ...
